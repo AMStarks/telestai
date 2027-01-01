@@ -1281,8 +1281,11 @@ bool DescriptorScriptPubKeyMan::SetupDescriptorGeneration(WalletBatch& batch, co
         throw std::runtime_error(std::string(__func__) + ": writing descriptor failed");
     }
 
-    // TopUp
-    TopUpWithDB(batch);
+    // TopUp — fail loudly; a silent empty cache leaves the wallet unable to
+    // produce addresses for this output type (including PQ / ML-DSA-44).
+    if (!TopUpWithDB(batch)) {
+        throw std::runtime_error(std::string(__func__) + ": Topping up descriptor scriptPubKeys failed");
+    }
 
     m_storage.UnsetBlankWalletFlag(batch);
     return true;

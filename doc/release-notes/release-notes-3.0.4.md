@@ -27,13 +27,16 @@ miner could take the coins.
 
 ### 3.0.4 policy (activation-aware)
 
-Until `DEPLOYMENT_MLDSA44` is active at the tip:
+Until `DEPLOYMENT_MLDSA44` is active for the *next* block (`DeploymentActiveAfter(tip)`):
 
 - Creating witness-v2 outputs is **non-standard** (`pq-hybrid-not-active`).
 - Spending witness-v2 is **non-standard** via discourage-upgradable-witness
   (mempool omits `SCRIPT_VERIFY_PQ_HYBRID` until activation).
 - Wallet RPCs refuse `getnewaddress` / `getrawchangeaddress` with type `pq`.
-- Wallet send paths refuse PQ / witness-v2 destinations with a clear error.
+- Wallet send / fund paths refuse PQ destinations **and PQ change**
+  (`change_type=pq`, PQ `changeAddress`, `-changetype=pq`) with a clear error.
+- New descriptor wallets do **not** install PQ scriptPubKeyMans on
+  NEVER_ACTIVE networks (or builds without liboqs).
 - GUI already hid PQ receive options behind activation (`pqEnabled()`).
 
 When the deployment activates, these gates turn themselves off and PQ hybrid
@@ -47,8 +50,11 @@ unchanged.**
 **12h**), and `-maxreorg` / `-minreorgpeers` / `-minreorgage`. Those parameters
 still existed in 3.0.3 chainparams but were unused.
 
-3.0.4 restores the 2.1.8 semantics in header acceptance and keeps the depth cap
-when serving stale blocks.
+3.0.4 restores the 2.1.8 semantics in header acceptance (depth measured from the
+fork/LCA, skipped during IBD) and keeps the depth cap when serving stale blocks
+(honouring `-maxreorg`). Rejection uses a soft `BLOCK_REORG_POLICY` result so
+peers are **not** immediately discouraged (2.1.8 DoS(10)-style), unlike treating
+the header as consensus-invalid.
 
 ### Trade-off (read this)
 

@@ -251,6 +251,9 @@ int main(int argc, char* argv[])
         case BlockValidationResult::BLOCK_TIME_FUTURE:
             std::cerr << "block timestamp was > 2 hours in the future (or our clock is bad)" << std::endl;
             break;
+        case BlockValidationResult::BLOCK_REORG_POLICY:
+            std::cerr << "rejected by node-local max-reorg policy" << std::endl;
+            break;
         }
     }
 

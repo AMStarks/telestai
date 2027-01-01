@@ -14,8 +14,8 @@ class MaxReorgTest(BitcoinTestFramework):
         self.setup_clean_chain = True
         # Depth 5, one peer is enough, tip always "caught up".
         self.extra_args = [
-            ["-maxreorg=5", "-minreorgpeers=1", "-minreorgage=1000000"],
-            ["-maxreorg=5", "-minreorgpeers=1", "-minreorgage=1000000"],
+            ["-maxreorg=5", "-minreorgpeers=1", "-minreorgage=1000000", "-debug=validation"],
+            ["-maxreorg=5", "-minreorgpeers=1", "-minreorgage=1000000", "-debug=validation"],
         ]
         self.supports_cli = False
 
@@ -52,6 +52,7 @@ class MaxReorgTest(BitcoinTestFramework):
         self.disconnect_nodes(0, 1)
         self.mine_blocks(self.nodes[0], 10, sync_fun=self.no_op)
         assert_equal(self.nodes[0].getblockcount(), height + 10)
+        kept_tip = self.nodes[0].getbestblockhash()
 
         self.log.info("Node1 builds a competing heavier fork from the old tip")
         self.mine_blocks(self.nodes[1], 12, sync_fun=self.no_op)
@@ -59,12 +60,13 @@ class MaxReorgTest(BitcoinTestFramework):
 
         fork_tip = self.nodes[1].getbestblockhash()
         self.log.info("Reconnect: node0 should refuse the deep reorg (bad-fork-prior-to-maxreorgdepth)")
-        self.connect_nodes(0, 1)
-        self.wait_until(lambda: len(self.nodes[0].getpeerinfo()) >= 1, timeout=10)
-        self.nodes[0].syncwithvalidationinterfacequeue()
-        # Give the peer a short window to push headers/blocks of the competing fork.
-        self.wait_until(lambda: True, timeout=2)
+        # LCA-based policy rejects the first competing header, so the fork tip never
+        # enters getchaintips. Wait on the reject reason itself, then confirm tip hold.
+        with self.nodes[0].busy_wait_for_debug_log([b"bad-fork-prior-to-maxreorgdepth"]):
+            self.connect_nodes(0, 1)
+
         assert_equal(self.nodes[0].getblockcount(), height + 10)
+        assert_equal(self.nodes[0].getbestblockhash(), kept_tip)
         assert self.nodes[0].getbestblockhash() != fork_tip
 
         self.log.info("Override with -maxreorg=100: deep reorg is accepted")

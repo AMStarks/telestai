@@ -12,6 +12,7 @@
 #include <blockfilter.h>
 #include <chain.h>
 #include <chainparams.h>
+#include <common/args.h>
 #include <common/bloom.h>
 #include <consensus/amount.h>
 #include <consensus/params.h>
@@ -1798,6 +1799,10 @@ void PeerManagerImpl::MaybePunishNodeForBlock(NodeId nodeid, const BlockValidati
         // We didn't try to process the block because the header chain may have
         // too little work.
         break;
+    case BlockValidationResult::BLOCK_REORG_POLICY:
+        // Node-local max-reorg depth (Telestai 2.1.8 DoS(10) equivalent).
+        // Log only — do not immediately discourage the peer.
+        break;
     // The node is providing invalid data:
     case BlockValidationResult::BLOCK_CONSENSUS:
     case BlockValidationResult::BLOCK_MUTATED:
@@ -1838,9 +1843,13 @@ bool PeerManagerImpl::BlockRequestAllowed(const CBlockIndex* pindex)
     if (m_chainman.ActiveChain().Contains(pindex)) return true;
     // Telestai 2.1.8 also refused to serve forks deeper than MaxReorganizationDepth.
     // Keep Core's time-based stale-relay limits and add the depth cap for fingerprinting protection.
+    // Honour -maxreorg (same default as ContextualCheckBlockHeader).
+    const int nMaxReorgDepth = static_cast<int>(gArgs.GetIntArg("-maxreorg", m_chainparams.MaxReorganizationDepth()));
+    const CBlockIndex* pindex_fork = m_chainman.ActiveChain().FindFork(pindex);
     const int tip_height = m_chainman.ActiveChain().Height();
-    const bool within_max_reorg = tip_height < 0 ||
-        (tip_height - (pindex->nHeight - 1) < m_chainparams.MaxReorganizationDepth());
+    const int fork_height = pindex_fork ? pindex_fork->nHeight : -1;
+    const bool within_max_reorg = tip_height < 0 || fork_height < 0 ||
+        (tip_height - fork_height < nMaxReorgDepth);
     return pindex->IsValid(BLOCK_VALID_SCRIPTS) && within_max_reorg && (m_chainman.m_best_header != nullptr) &&
            (m_chainman.m_best_header->GetBlockTime() - pindex->GetBlockTime() < STALE_RELAY_AGE_LIMIT) &&
            (GetBlockProofEquivalentTime(*m_chainman.m_best_header, *pindex, *m_chainman.m_best_header, m_chainparams.GetConsensus()) < STALE_RELAY_AGE_LIMIT);

@@ -1448,10 +1448,19 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     coin_selection_params.tx_noinputs_size = 10 + GetSizeOfCompactSize(vecSend.size()); // bytes for output count
 
     CAmount recipients_sum = 0;
-    const OutputType change_type = wallet.TransactionChangeType(coin_control.m_change_type ? *coin_control.m_change_type : wallet.m_default_change_type, vecSend);
+    const bool pq_active = wallet.chain().isDeploymentActive(Consensus::DEPLOYMENT_MLDSA44);
+    OutputType change_type = wallet.TransactionChangeType(coin_control.m_change_type ? *coin_control.m_change_type : wallet.m_default_change_type, vecSend);
+    // Never create witness-v2 / PQ change before DEPLOYMENT_MLDSA44 activates (anyone-can-spend).
+    if (!pq_active && change_type == OutputType::PQ) {
+        const bool explicit_pq_change = coin_control.m_change_type && *coin_control.m_change_type == OutputType::PQ;
+        if (explicit_pq_change) {
+            return util::Error{_("ML-DSA-44 (pq) change outputs are not yet active on this network. Wait for DEPLOYMENT_MLDSA44 to activate before using PQ change.")};
+        }
+        // -changetype=pq (or a PQ default) without an explicit per-tx request: fall back.
+        change_type = (wallet.m_default_address_type == OutputType::PQ) ? OutputType::BECH32 : wallet.m_default_address_type;
+    }
     ReserveDestination reservedest(&wallet, change_type);
     unsigned int outputs_to_subtract_fee_from = 0; // The number of outputs which we are subtracting the fee from
-    const bool pq_active = wallet.chain().isDeploymentActive(Consensus::DEPLOYMENT_MLDSA44);
     for (const auto& recipient : vecSend) {
         if (!pq_active) {
             if (std::holds_alternative<WitnessV2MLDsa44>(recipient.dest)) {
@@ -1487,6 +1496,9 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
 
     // coin control: send change to custom address
     if (!std::get_if<CNoDestination>(&coin_control.destChange)) {
+        if (!pq_active && std::holds_alternative<WitnessV2MLDsa44>(coin_control.destChange)) {
+            return util::Error{_("ML-DSA-44 (pq) change outputs are not yet active on this network. Wait for DEPLOYMENT_MLDSA44 to activate before using PQ change.")};
+        }
         scriptChange = GetScriptForDestination(coin_control.destChange);
     } else { // no coin control: send change to newly generated address
         // Note: We use a new key here to keep it from being obvious which side is the change.
@@ -1504,6 +1516,9 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
             error = _("Transaction needs a change address, but we can't generate it.") + Untranslated(" ") + util::ErrorString(op_dest);
         } else {
             dest = *op_dest;
+            if (!pq_active && std::holds_alternative<WitnessV2MLDsa44>(dest)) {
+                return util::Error{_("ML-DSA-44 (pq) change outputs are not yet active on this network. Wait for DEPLOYMENT_MLDSA44 to activate before using PQ change.")};
+            }
             scriptChange = GetScriptForDestination(dest);
         }
         // A valid destination implies a change script (and

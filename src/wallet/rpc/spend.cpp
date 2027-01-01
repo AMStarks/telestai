@@ -2,7 +2,9 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <addresstype.h>
 #include <common/messages.h>
+#include <consensus/params.h>
 #include <consensus/validation.h>
 #include <core_io.h>
 #include <key_io.h>
@@ -573,6 +575,13 @@ CreatedTransactionResult FundTransaction(CWallet& wallet, const CMutableTransact
                 if (!IsValidDestination(dest)) {
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Change address must be a valid Telestai address");
                 }
+                // Pre-activation PQ change is anyone-can-spend; refuse explicitly.
+                if (std::holds_alternative<WitnessV2MLDsa44>(dest) &&
+                    !wallet.chain().isDeploymentActive(Consensus::DEPLOYMENT_MLDSA44)) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER,
+                        "ML-DSA-44 (pq) change outputs are not yet active on this network. "
+                        "Wait for DEPLOYMENT_MLDSA44 to activate before using PQ change.");
+                }
 
                 coinControl.destChange = dest;
             }
@@ -590,6 +599,12 @@ CreatedTransactionResult FundTransaction(CWallet& wallet, const CMutableTransact
                     throw JSONRPCError(RPC_INVALID_PARAMETER, "Cannot specify both change address and address type options");
                 }
                 if (std::optional<OutputType> parsed = ParseOutputType(options["change_type"].get_str())) {
+                    if (*parsed == OutputType::PQ &&
+                        !wallet.chain().isDeploymentActive(Consensus::DEPLOYMENT_MLDSA44)) {
+                        throw JSONRPCError(RPC_INVALID_PARAMETER,
+                            "ML-DSA-44 (pq) change outputs are not yet active on this network. "
+                            "Wait for DEPLOYMENT_MLDSA44 to activate before using PQ change.");
+                    }
                     coinControl.m_change_type.emplace(parsed.value());
                 } else {
                     throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown change type '%s'", options["change_type"].get_str()));

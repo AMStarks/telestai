@@ -29,10 +29,10 @@ get_directory_property(precious_variables CACHE_VARIABLES)
 set(CLIENT_NAME "Telestai Core")
 set(CLIENT_VERSION_MAJOR 3)
 set(CLIENT_VERSION_MINOR 0)
-set(CLIENT_VERSION_BUILD 3)
+set(CLIENT_VERSION_BUILD 4)
 set(CLIENT_VERSION_RC 0)
 set(CLIENT_VERSION_IS_RELEASE "true")
-set(COPYRIGHT_YEAR "2026")
+set(COPYRIGHT_YEAR "2027")
 
 # During the enabling of the CXX and CXXOBJ languages, we modify
 # CMake's compiler/linker invocation strings by appending the content

@@ -56,6 +56,7 @@ add_executable(test_telestai
   key_io_tests.cpp
   key_tests.cpp
   pqkey_tests.cpp
+  policy_pq_tests.cpp
   logging_tests.cpp
   mempool_tests.cpp
   merkle_tests.cpp

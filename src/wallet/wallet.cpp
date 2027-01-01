@@ -9,8 +9,11 @@
 #include <addresstype.h>
 #include <blockfilter.h>
 #include <chain.h>
+#include <chainparams.h>
 #include <coins.h>
 #include <common/args.h>
+#include <consensus/params.h>
+#include <deploymentstatus.h>
 #include <common/messages.h>
 #include <common/settings.h>
 #include <common/signmessage.h>
@@ -3006,6 +3009,12 @@ std::shared_ptr<CWallet> CWallet::Create(WalletContext& context, const std::stri
             error = strprintf(_("Unknown change type '%s'"), args.GetArg("-changetype", ""));
             return nullptr;
         }
+        if (*parsed == OutputType::PQ &&
+            !walletInstance->chain().isDeploymentActive(Consensus::DEPLOYMENT_MLDSA44)) {
+            error = _("ML-DSA-44 (pq) change outputs are not yet active on this network. "
+                      "Wait for DEPLOYMENT_MLDSA44 to activate before using -changetype=pq.");
+            return nullptr;
+        }
         walletInstance->m_default_change_type = parsed.value();
     }
 
@@ -3610,7 +3619,20 @@ void CWallet::SetupDescriptorScriptPubKeyMans(WalletBatch& batch, const CExtKey&
     AssertLockHeld(cs_wallet);
     for (bool internal : {false, true}) {
         for (OutputType t : OUTPUT_TYPES) {
-            if (t == OutputType::PQ) continue;
+            if (t == OutputType::PQ) {
+#ifndef HAVE_LIBOQS
+                // No ML-DSA support in this build — skip PQ scriptPubKeyMans.
+                continue;
+#else
+                // Skip on networks where MLDSA44 is NEVER_ACTIVE (e.g. mainnet today).
+                // When the deployment is enabled (regtest ALWAYS_ACTIVE, or after
+                // -vbparams overrides), set up PQ descriptors so activation-aware
+                // RPCs can create addresses without a manual import.
+                if (!DeploymentEnabled(Params().GetConsensus(), Consensus::DEPLOYMENT_MLDSA44)) {
+                    continue;
+                }
+#endif
+            }
             SetupDescriptorScriptPubKeyMan(batch, master_key, t, internal);
         }
     }

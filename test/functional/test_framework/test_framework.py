@@ -291,17 +291,21 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
             "telestai-wallet": "BITCOINWALLET",
         }
         # Set paths to telestai core binaries allowing overrides with environment
-        # variables.
+        # variables. Attribute names must match Binaries.*_argv (telestaid, etc.).
         for binary, env_variable_name in binaries.items():
             default_filename = os.path.join(
                 self.config["environment"]["BUILDDIR"],
                 "bin",
                 binary + self.config["environment"]["EXEEXT"],
             )
-            setattr(paths, env_variable_name.lower(), os.getenv(env_variable_name, default=default_filename))
+            attr = binary.replace("-", "")
+            setattr(paths, attr, os.getenv(env_variable_name, default=default_filename))
+            # Keep legacy env-based attributes for any callers still using them.
+            setattr(paths, env_variable_name.lower(), getattr(paths, attr))
         # BITCOIN_CMD environment variable can be specified to invoke telestai
         # wrapper binary instead of other executables.
         paths.telestai_cmd = shlex.split(os.getenv("BITCOIN_CMD", "")) or None
+        paths.telestai_bin = paths.telestai
         return paths
 
     def get_binaries(self, bin_dir=None):

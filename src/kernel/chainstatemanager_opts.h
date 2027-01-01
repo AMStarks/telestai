@@ -48,6 +48,9 @@ struct ChainstateManagerOpts {
     int worker_threads_num{0};
     size_t script_execution_cache_bytes{DEFAULT_SCRIPT_EXECUTION_CACHE_BYTES};
     size_t signature_cache_bytes{DEFAULT_SIGNATURE_CACHE_BYTES};
+    //! Optional peer-count callback used by the node-local max-reorg depth guard
+    //! (ported from Telestai 2.1.8). Returns connected peer count, or 0 if unavailable.
+    std::function<size_t()> get_node_count{};
 };
 
 } // namespace kernel

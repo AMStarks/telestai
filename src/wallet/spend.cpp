@@ -8,6 +8,7 @@
 #include <common/system.h>
 #include <addresstype.h>
 #include <consensus/amount.h>
+#include <consensus/params.h>
 #include <consensus/validation.h>
 #include <key_io.h>
 #include <interfaces/chain.h>
@@ -1450,7 +1451,22 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
     const OutputType change_type = wallet.TransactionChangeType(coin_control.m_change_type ? *coin_control.m_change_type : wallet.m_default_change_type, vecSend);
     ReserveDestination reservedest(&wallet, change_type);
     unsigned int outputs_to_subtract_fee_from = 0; // The number of outputs which we are subtracting the fee from
+    const bool pq_active = wallet.chain().isDeploymentActive(Consensus::DEPLOYMENT_MLDSA44);
     for (const auto& recipient : vecSend) {
+        if (!pq_active) {
+            if (std::holds_alternative<WitnessV2MLDsa44>(recipient.dest)) {
+                return util::Error{_("ML-DSA-44 (pq) destinations are not yet active on this network. Wait for DEPLOYMENT_MLDSA44 to activate before sending to PQ addresses.")};
+            }
+            // Also refuse raw witness-v2 script overrides (anyone-can-spend pre-activation).
+            if (!recipient.scriptOverride.empty()) {
+                TxoutType which_type;
+                std::vector<std::vector<unsigned char>> solutions;
+                which_type = Solver(recipient.scriptOverride, solutions);
+                if (which_type == TxoutType::WITNESS_V2_MLDSA44) {
+                    return util::Error{_("ML-DSA-44 (pq) destinations are not yet active on this network. Wait for DEPLOYMENT_MLDSA44 to activate before sending to PQ addresses.")};
+                }
+            }
+        }
         if (IsDust(recipient, wallet.chain().relayDustFee())) {
             return util::Error{_("Transaction amount too small")};
         }

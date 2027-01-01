@@ -3610,7 +3610,9 @@ void CWallet::SetupDescriptorScriptPubKeyMans(WalletBatch& batch, const CExtKey&
     AssertLockHeld(cs_wallet);
     for (bool internal : {false, true}) {
         for (OutputType t : OUTPUT_TYPES) {
-            if (t == OutputType::PQ) continue;
+            // Include OutputType::PQ so that after DEPLOYMENT_MLDSA44 activates,
+            // getnewaddress/getrawchangeaddress type=pq work without a manual import.
+            // RPC/send paths still refuse PQ destinations until activation.
             SetupDescriptorScriptPubKeyMan(batch, master_key, t, internal);
         }
     }

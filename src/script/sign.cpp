@@ -632,8 +632,13 @@ bool ProduceSignature(const SigningProvider& provider, const BaseSignatureCreato
     }
     sigdata.scriptSig = PushAll(result);
 
-    // Test solution
-    sigdata.complete = solved && VerifyScript(sigdata.scriptSig, fromPubKey, &sigdata.scriptWitness, STANDARD_SCRIPT_VERIFY_FLAGS, creator.Checker());
+    // Test solution. PQ hybrid spends need SCRIPT_VERIFY_PQ_HYBRID; STANDARD flags omit it
+    // so mempool policy can discourage witness-v2 before DEPLOYMENT_MLDSA44.
+    unsigned int complete_flags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    if (whichType == TxoutType::WITNESS_V2_MLDSA44) {
+        complete_flags |= SCRIPT_VERIFY_PQ_HYBRID;
+    }
+    sigdata.complete = solved && VerifyScript(sigdata.scriptSig, fromPubKey, &sigdata.scriptWitness, complete_flags, creator.Checker());
     return sigdata.complete;
 }
 
@@ -682,14 +687,18 @@ SignatureData DataFromTransaction(const CMutableTransaction& tx, unsigned int nI
     // Get signatures
     MutableTransactionSignatureChecker tx_checker(&tx, nIn, txout.nValue, MissingDataBehavior::FAIL);
     SignatureExtractorChecker extractor_checker(data, tx_checker);
-    if (VerifyScript(data.scriptSig, txout.scriptPubKey, &data.scriptWitness, STANDARD_SCRIPT_VERIFY_FLAGS, extractor_checker)) {
+    std::vector<std::vector<unsigned char>> solutions;
+    TxoutType script_type = Solver(txout.scriptPubKey, solutions);
+    unsigned int extract_flags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    if (script_type == TxoutType::WITNESS_V2_MLDSA44) {
+        extract_flags |= SCRIPT_VERIFY_PQ_HYBRID;
+    }
+    if (VerifyScript(data.scriptSig, txout.scriptPubKey, &data.scriptWitness, extract_flags, extractor_checker)) {
         data.complete = true;
         return data;
     }
 
     // Get scripts
-    std::vector<std::vector<unsigned char>> solutions;
-    TxoutType script_type = Solver(txout.scriptPubKey, solutions);
     SigVersion sigversion = SigVersion::BASE;
     CScript next_script = txout.scriptPubKey;
 
@@ -877,7 +886,12 @@ bool SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, 
         }
 
         ScriptError serror = SCRIPT_ERR_OK;
-        if (!sigdata.complete && !VerifyScript(txin.scriptSig, prevPubKey, &txin.scriptWitness, STANDARD_SCRIPT_VERIFY_FLAGS, TransactionSignatureChecker(&txConst, i, amount, txdata, MissingDataBehavior::FAIL), &serror)) {
+        unsigned int verify_flags = STANDARD_SCRIPT_VERIFY_FLAGS;
+        std::vector<std::vector<unsigned char>> solutions;
+        if (Solver(prevPubKey, solutions) == TxoutType::WITNESS_V2_MLDSA44) {
+            verify_flags |= SCRIPT_VERIFY_PQ_HYBRID;
+        }
+        if (!sigdata.complete && !VerifyScript(txin.scriptSig, prevPubKey, &txin.scriptWitness, verify_flags, TransactionSignatureChecker(&txConst, i, amount, txdata, MissingDataBehavior::FAIL), &serror)) {
             if (serror == SCRIPT_ERR_INVALID_STACK_OPERATION) {
                 // Unable to sign input and verification failed (possible attempt to partially sign).
                 input_errors[i] = Untranslated("Unable to sign input, invalid stack size (possibly missing key)");

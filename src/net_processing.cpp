@@ -1836,7 +1836,12 @@ bool PeerManagerImpl::BlockRequestAllowed(const CBlockIndex* pindex)
 {
     AssertLockHeld(cs_main);
     if (m_chainman.ActiveChain().Contains(pindex)) return true;
-    return pindex->IsValid(BLOCK_VALID_SCRIPTS) && (m_chainman.m_best_header != nullptr) &&
+    // Telestai 2.1.8 also refused to serve forks deeper than MaxReorganizationDepth.
+    // Keep Core's time-based stale-relay limits and add the depth cap for fingerprinting protection.
+    const int tip_height = m_chainman.ActiveChain().Height();
+    const bool within_max_reorg = tip_height < 0 ||
+        (tip_height - (pindex->nHeight - 1) < m_chainparams.MaxReorganizationDepth());
+    return pindex->IsValid(BLOCK_VALID_SCRIPTS) && within_max_reorg && (m_chainman.m_best_header != nullptr) &&
            (m_chainman.m_best_header->GetBlockTime() - pindex->GetBlockTime() < STALE_RELAY_AGE_LIMIT) &&
            (GetBlockProofEquivalentTime(*m_chainman.m_best_header, *pindex, *m_chainman.m_best_header, m_chainparams.GetConsensus()) < STALE_RELAY_AGE_LIMIT);
 }

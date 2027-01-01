@@ -18,6 +18,7 @@
 #include <chain.h>
 #include <checkqueue.h>
 #include <clientversion.h>
+#include <common/args.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
 #include <consensus/merkle.h>
@@ -870,7 +871,8 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
 
     // Rather not work on nonstandard transactions (unless -testnet/-regtest)
     std::string reason;
-    if (m_pool.m_opts.require_standard && !IsStandardTx(tx, m_pool.m_opts.max_datacarrier_bytes, m_pool.m_opts.permit_bare_multisig, m_pool.m_opts.dust_relay_feerate, reason)) {
+    const bool permit_pq_hybrid{DeploymentActiveAt(*Assert(m_active_chainstate.m_chain.Tip()), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_MLDSA44)};
+    if (m_pool.m_opts.require_standard && !IsStandardTx(tx, m_pool.m_opts.max_datacarrier_bytes, m_pool.m_opts.permit_bare_multisig, m_pool.m_opts.dust_relay_feerate, reason, permit_pq_hybrid)) {
         return state.Invalid(TxValidationResult::TX_NOT_STANDARD, reason);
     }
 
@@ -1336,7 +1338,13 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
     const CTransaction& tx = *ws.m_ptx;
     TxValidationState& state = ws.m_state;
 
-    constexpr unsigned int scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    // STANDARD_SCRIPT_VERIFY_FLAGS intentionally omits SCRIPT_VERIFY_PQ_HYBRID so
+    // SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_WITNESS_PROGRAM rejects witness-v2 spends
+    // before DEPLOYMENT_MLDSA44. After activation, enable PQ hybrid verification.
+    unsigned int scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    if (DeploymentActiveAt(*Assert(m_active_chainstate.m_chain.Tip()), m_active_chainstate.m_chainman, Consensus::DEPLOYMENT_MLDSA44)) {
+        scriptVerifyFlags |= SCRIPT_VERIFY_PQ_HYBRID;
+    }
 
     // Check input scripts and signatures.
     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -4961,6 +4969,32 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     const int nHeight = pindexPrev->nHeight + 1;
 
     const Consensus::Params& consensusParams = chainman.GetConsensus();
+
+    // Telestai 2.1.8-compatible node-local reorg depth guard.
+    // Reject headers that would reorganise more than -maxreorg (default 60) blocks when
+    // the node has enough peers and its tip is recent. This is NOT consensus: mixed
+    // upgraded/non-upgraded nodes can permanently split on a legitimate deep reorg.
+    // Trade-off: protects against cheap majority-hashrate history rewrites on a low-
+    // hashrate chain, at the cost of possible self-splits during honest deep reorgs.
+    {
+        const int nMaxReorgDepth = static_cast<int>(gArgs.GetIntArg("-maxreorg", chainman.GetParams().MaxReorganizationDepth()));
+        const int nMinReorgPeers = static_cast<int>(gArgs.GetIntArg("-minreorgpeers", chainman.GetParams().MinReorganizationPeers()));
+        const int nMinReorgAge = static_cast<int>(gArgs.GetIntArg("-minreorgage", chainman.GetParams().MinReorganizationAge()));
+        const CChain& active_chain = chainman.ActiveChain();
+        const bool fGreaterThanMaxReorg = active_chain.Height() >= 0 &&
+            (active_chain.Height() - (nHeight - 1)) >= nMaxReorgDepth;
+        if (fGreaterThanMaxReorg && chainman.m_options.get_node_count) {
+            const int nCurrentNodeCount = static_cast<int>(chainman.m_options.get_node_count());
+            const bool bIsCurrentChainCaughtUp = active_chain.Tip() &&
+                (GetTime() - active_chain.Tip()->nTime) <= nMinReorgAge;
+            if ((nCurrentNodeCount >= nMinReorgPeers) && bIsCurrentChainCaughtUp) {
+                return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER,
+                                     "bad-fork-prior-to-maxreorgdepth",
+                                     strprintf("forked chain older than max reorganization depth (height %d), with connections (count %d), and caught up with active chain (%s)",
+                                               nHeight, nCurrentNodeCount, bIsCurrentChainCaughtUp ? "true" : "false"));
+            }
+        }
+    }
 
     if (!CheckSerializedHeaderHeight(block, state, nHeight)) {
         return false;
